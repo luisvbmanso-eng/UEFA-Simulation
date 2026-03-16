@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Simulação Monte Carlo — Ranking UEFA Portugal</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0f172a; font-family: Inter, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useCallback } = React;
+
+    const HIST = {
+      ENG:[21.000,23.000,17.375,29.464,22.847],
+      ITA:[15.714,22.357,21.000,21.875,17.928],
+      ESP:[18.428,16.571,16.062,23.892,18.406],
+      GER:[16.214,17.125,19.357,18.421,18.142],
+      FRA:[18.416,12.583,16.250,17.928,15.678],
+      POR:[12.916,12.500,11.000,16.250,17.000],
+      NED:[19.200,13.500,10.000,15.250, 9.395],
+      BEL:[ 6.600,14.200,14.400,15.650,11.400],
+      TUR:[ 6.700,11.800,12.000,10.300,10.675],
+    };
+    const FEDS=[
+      {id:"ENG",name:"Inglaterra",   flag:"🏴󠁧󠁢󠁥󠁮󠁧󠁿"},
+      {id:"ITA",name:"Itália",       flag:"🇮🇹"},
+      {id:"ESP",name:"Espanha",      flag:"🇪🇸"},
+      {id:"GER",name:"Alemanha",     flag:"🇩🇪"},
+      {id:"FRA",name:"França",       flag:"🇫🇷"},
+      {id:"POR",name:"Portugal",     flag:"🇵🇹",hi:true},
+      {id:"NED",name:"Países Baixos",flag:"🇳🇱"},
+      {id:"BEL",name:"Bélgica",      flag:"🇧🇪"},
+      {id:"TUR",name:"Turquia",      flag:"🇹🇷"},
+    ];
+
+    function randn(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+    const rng=(mu,sig)=>mu+randn()*sig;
+
+    function simClubPoints(tier,comp,direct,maxPhase){
+      if(!direct&&Math.random()<0.25)return Math.max(0.5,rng(1.5,1.0));
+      const gp={top_UCL:[10.0,3.0],mid_UCL:[7.5,2.5],low_UCL:[5.0,2.0],top_UEL:[11.5,2.5],mid_UEL:[9.0,2.5],low_UEL:[4.0,2.0],top_UECL:[8.5,2.0],mid_UECL:[7.0,2.0],low_UECL:[3.5,1.5]};
+      const [mu,sig]=gp[`${tier}_${comp}`]||[6,2];
+      let pts=Math.max(0,rng(mu,sig));
+      if(comp==="UCL"){const t8=tier==="top"?Math.random()<0.55:tier==="mid"?Math.random()<0.25:Math.random()<0.10;pts+=t8?rng(8.5,1.5)+1.5:rng(3.5,1.0);}
+      else if(comp==="UEL"){const t2=tier==="top"?Math.random()<0.30:tier==="mid"?Math.random()<0.20:Math.random()<0.05;const t8=!t2&&(tier==="top"?Math.random()<0.50:Math.random()<0.30);if(t2)pts+=rng(3.0,1.0);if(t8)pts+=1.0;}
+      else{if(Math.random()<0.20)pts+=rng(1.5,0.5);}
+      function sp(max){const r=Math.random();if(max===0)return 0;if(max===1)return r<0.50?0:1;if(max===2)return r<0.35?0:r<0.65?1:2;if(max===3)return r<0.25?0:r<0.50?1:r<0.75?2:3;return r<0.20?0:r<0.42?1:r<0.66?2:r<0.86?3:4;}
+      const phase=sp(maxPhase);const b={UCL:1.5,UEL:1.0,UECL:0.5}[comp];
+      for(let r=1;r<=phase;r++)pts+=rng(2.5,1.2)+b;
+      return Math.max(0.5,pts);
+    }
+    function simPOR(slots){const a=slots.filter(s=>s.active);if(!a.length)return 0;return a.reduce((s,sl)=>s+simClubPoints(sl.tier,sl.comp,sl.direct,sl.maxPhase),0)/a.length;}
+    function simRival(h){const mean=h.reduce((a,b)=>a+b,0)/h.length;const std=Math.sqrt(h.reduce((s,v)=>s+(v-mean)**2,0)/h.length);return Math.max(2,mean+randn()*Math.max(std,1.5));}
+    function runMC(slots,N=20000){
+      const rD=Array.from({length:5},()=>Object.fromEntries(FEDS.map(f=>[f.id,Array(10).fill(0)])));
+      const pT=Array.from({length:5},()=>[]);const fS=Array.from({length:5},()=>Object.fromEntries(FEDS.map(f=>[f.id,0])));
+      for(let s=0;s<N;s++){const w={};FEDS.forEach(f=>{w[f.id]=[...HIST[f.id]];});
+        for(let ep=0;ep<5;ep++){const nv={};FEDS.forEach(f=>{nv[f.id]=f.id==="POR"?simPOR(slots):simRival(w[f.id]);});
+          FEDS.forEach(f=>{w[f.id].shift();w[f.id].push(nv[f.id]);});
+          const tot={};FEDS.forEach(f=>{tot[f.id]=w[f.id].reduce((a,b)=>a+b,0);});
+          [...FEDS].sort((a,b)=>tot[b.id]-tot[a.id]).forEach((f,i)=>{rD[ep][f.id][i]++;});
+          pT[ep].push(tot["POR"]);FEDS.forEach(f=>{fS[ep][f.id]+=tot[f.id];});}}
+      const rP=Array.from({length:5},(_,ep)=>Object.fromEntries(FEDS.map(f=>[f.id,rD[ep][f.id].map(c=>+(c/N*100).toFixed(1))])));
+      const fM=Array.from({length:5},(_,ep)=>Object.fromEntries(FEDS.map(f=>[f.id,+(fS[ep][f.id]/N).toFixed(1)])));
+      const pS=pT.map(arr=>{arr.sort((a,b)=>a-b);const p=q=>arr[Math.floor(q*arr.length)];return{p10:p(.10),p50:p(.50),p90:p(.90)};});
+      return{rP,fM,pS};
+    }
+    function quickSim(slots,N=2000){let t=0;for(let i=0;i<N;i++)t+=simPOR(slots);return t/N;}
+
+    const DEFAULT_SLOTS=[
+      {id:1,label:"FC Porto",   tier:"top",comp:"UCL", direct:true, maxPhase:2,active:true},
+      {id:2,label:"Sporting CP",tier:"top",comp:"UCL", direct:true, maxPhase:1,active:true},
+      {id:3,label:"SL Benfica", tier:"top",comp:"UCL", direct:false,maxPhase:1,active:true},
+      {id:4,label:"SC Braga",   tier:"mid",comp:"UEL", direct:true, maxPhase:3,active:true},
+      {id:5,label:"Eq.B (UEL)", tier:"low",comp:"UEL", direct:false,maxPhase:1,active:true},
+      {id:6,label:"Eq.C (UECL)",tier:"low",comp:"UECL",direct:false,maxPhase:1,active:true},
+    ];
+
+    const CLUB_INFO={
+      "FC Porto":   "Média ~14.9pts/época (últimas 7 épocas). Alta variância (std 4.8): de 7pts (24/25) a 23pts (20/21). Entra 1º por ser campeão actual.",
+      "Sporting CP":"Média ~13.2pts/época. O mais irregular dos 3 (std 5.6): de 2.5pts (20/21) a 23pts (25/26). Tendência crescente recente. Vaga qualificação: 25% de eliminação.",
+      "SL Benfica": "O clube PT mais consistente na Europa. Média ~15.7pts/época. 2× QF UCL (21/22 e 22/23), SF 22/23 (25pts). Vaga qualificação: 25% de eliminação.",
+      "SC Braga":   "Média ~10.5pts/época. Forte na UEL (17.75pts em 25/26). Calibrado com histórico real Braga.",
+      "Eq.B (UEL)": "Perfil equipa secundária PT: média ~4pts/época (Gil Vicente, Guimarães, Santa Clara). Vaga qualificação: 25% de eliminação.",
+      "Eq.C (UECL)":"Perfil equipa fraca PT: média ~3.5pts/época (Arouca, Santa Clara). Activar pode diluir o coeficiente.",
+    };
+    const PHASE_INFO={
+      0:"A equipa só conta pontos da fase de liga. Sem bónus de knockout.",
+      1:"Pode chegar aos oitavos. Dist: 50% fase liga, 50% R16. Cada ronda KO: ~2.5pts jogo + bónus (UCL +1.5, UEL +1.0, UECL +0.5).",
+      2:"Pode chegar aos quartos. Dist: 35% liga, 30% R16, 35% QF.",
+      3:"Pode chegar às meias. Dist: 25%/25%/25%/25%.",
+      4:"Pode chegar à final. Dist: 20%/22%/24%/20%/14%. Cenário muito optimista.",
+    };
+
+    const EPOCHS=["26/27","27/28","28/29","29/30","30/31"];
+    const PHASE_LABELS=["Liga apenas","+ Oitavos","+ Quartos","+ Meias","+ Final"];
+    const COMP_C={UCL:"#facc15",UEL:"#fb923c",UECL:"#4ade80"};
+    const RANK_C=["#16a34a","#22c55e","#2563eb","#3b82f6","#7c3aed","#8b5cf6","#d97706","#f59e0b","#dc2626"];
+    const btn=(on,c="#3b82f6")=>({padding:"6px 14px",borderRadius:6,border:"none",cursor:"pointer",fontSize:12,fontWeight:600,background:on?c:"#0f172a",color:on?"#fff":"#64748b"});
+    const card={background:"#1e293b",borderRadius:10,padding:14,marginBottom:12,border:"1px solid #334155"};
+    const hdr={fontSize:11,color:"#64748b",textTransform:"uppercase",letterSpacing:1,fontWeight:600,marginBottom:10};
+
+    function InfoBox({text}){return(<div style={{marginTop:6,padding:"6px 10px",background:"#0a1628",borderRadius:6,fontSize:11,color:"#64748b",lineHeight:1.6,borderLeft:"2px solid #334155"}}>{text}</div>);}
+    function ProbBar({probs}){return(<div style={{display:"flex",height:18,borderRadius:4,overflow:"hidden",gap:1}}>{probs.map((p,i)=>p>0.5?(<div key={i} style={{width:`${p}%`,background:RANK_C[i],display:"flex",alignItems:"center",justifyContent:"center",fontSize:9,color:"#fff",fontWeight:700,overflow:"hidden"}}>{p>14?`${p}%`:""}</div>):null)}</div>);}
+
+    function App(){
+      const [slots,setSlots]=useState(DEFAULT_SLOTS.map(s=>({...s})));
+      const [res,setRes]=useState(null);
+      const [running,setRun]=useState(false);
+      const [tab,setTab]=useState("tabela");
+      const [ep,setEp]=useState(0);
+      const [preview,setPreview]=useState(null);
+      const [showInfo,setShowInfo]=useState(false);
+      const [expandedSlot,setExpandedSlot]=useState(null);
+
+      const run=useCallback(()=>{setRun(true);setTimeout(()=>{setRes(runMC(slots,20000));setRun(false);},30);},[slots]);
+      const upd=(id,k,v)=>setSlots(p=>p.map(s=>s.id===id?{...s,[k]:v}:s));
+      const toggle=(id)=>setSlots(p=>p.map(s=>s.id===id?{...s,active:!s.active}:s));
+      const active=slots.filter(s=>s.active);
+      const calcPreview=()=>setPreview(quickSim(slots).toFixed(2));
+
+      return(
+        <div style={{fontFamily:"Inter,sans-serif",background:"#0f172a",minHeight:"100vh",padding:16,color:"#e2e8f0"}}>
+          <div style={{maxWidth:940,margin:"0 auto"}}>
+
+            <div style={{marginBottom:14,borderBottom:"1px solid #334155",paddingBottom:12}}>
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+                <div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <span style={{fontSize:22}}>🇵🇹</span>
+                  <div>
+                    <div style={{fontSize:17,fontWeight:700,color:"#f8fafc"}}>Simulação Monte Carlo — Ranking UEFA Portugal</div>
+                    <div style={{fontSize:11,color:"#64748b",marginTop:2}}>Janela 21/22–25/26 fixa · Simulação a partir de 26/27 · 20 000 cenários</div>
+                  </div>
+                </div>
+                <button onClick={()=>setShowInfo(v=>!v)} style={{padding:"6px 14px",borderRadius:6,border:"1px solid #334155",background:showInfo?"#1e293b":"transparent",color:"#94a3b8",fontSize:12,cursor:"pointer",fontWeight:600}}>
+                  {showInfo?"▲ Fechar assumptions":"ℹ Assumptions do modelo"}
+                </button>
+              </div>
+            </div>
+
+            {showInfo&&(
+              <div style={{...card,borderColor:"#3b82f6",marginBottom:14}}>
+                <div style={{fontSize:13,fontWeight:700,color:"#60a5fa",marginBottom:14}}>📋 Assumptions do modelo</div>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
+                  <div><div style={{fontSize:11,color:"#94a3b8",fontWeight:600,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>Estrutura de vagas (6º lugar)</div><div style={{fontSize:11,color:"#64748b",lineHeight:1.8}}><span style={{color:"#facc15"}}>⭐ UCL:</span> 2 vagas diretas + 1 qualificação<br/><span style={{color:"#fb923c"}}>🟠 UEL:</span> 1 vaga direta + 1 qualificação<br/><span style={{color:"#4ade80"}}>🟢 UECL:</span> 1 qualificação<br/><span style={{color:"#475569",fontSize:10}}>Coef. anual = pontos totais / nº clubes activos.</span></div></div>
+                  <div><div style={{fontSize:11,color:"#94a3b8",fontWeight:600,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>Pontos de jogo (fase liga)</div><div style={{fontSize:11,color:"#64748b",lineHeight:1.8}}><span style={{color:"#facc15"}}>UCL top:</span> μ=10, σ=3<br/><span style={{color:"#fb923c"}}>UEL top/mid:</span> μ=11.5, σ=2.5<br/><span style={{color:"#fb923c"}}>UEL low:</span> μ=4, σ=2<br/><span style={{color:"#4ade80"}}>UECL low:</span> μ=3.5, σ=1.5<br/><span style={{color:"#475569",fontSize:10}}>Calibrado com dados reais PT 25/26.</span></div></div>
+                  <div><div style={{fontSize:11,color:"#94a3b8",fontWeight:600,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>Bónus fase liga</div><div style={{fontSize:11,color:"#64748b",lineHeight:1.8}}><span style={{color:"#facc15"}}>UCL:</span> 55% top8 = ~8.5pts + 1.5 R16<br/>45% pos.9-24 = ~3.5pts bónus<br/><span style={{color:"#fb923c"}}>UEL:</span> 30% top2 = ~3pts | 50% top8 = +1pt<br/><span style={{color:"#4ade80"}}>UECL:</span> 20% top2 = ~1.5pts</div></div>
+                  <div><div style={{fontSize:11,color:"#94a3b8",fontWeight:600,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>O que o modelo não captura</div><div style={{fontSize:11,color:"#ef444499",lineHeight:1.8}}>✗ Autocorrelação entre épocas<br/>✗ Tendências estruturais dos rivais<br/>✗ Impacto de ganhar UCL/UEL<br/>✗ Variação no nº de clubes por época</div></div>
+                </div>
+              </div>
+            )}
+
+            <div style={card}>
+              <div style={hdr}>Janela actual — dados reais UEFA 2025/26</div>
+              <div style={{overflowX:"auto"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                  <thead><tr style={{borderBottom:"1px solid #475569"}}>
+                    <th style={{textAlign:"left",padding:"4px 8px",color:"#64748b"}}>Fed.</th>
+                    {["21/22↓","22/23","23/24","24/25","25/26"].map((e,i)=>(<th key={e} style={{textAlign:"center",padding:"4px 6px",color:i===0?"#ef4444":"#64748b"}}>{e}</th>))}
+                    <th style={{textAlign:"center",padding:"4px 6px",color:"#f59e0b",fontWeight:700}}>Total</th>
+                  </tr></thead>
+                  <tbody>{FEDS.map(f=>{const h=HIST[f.id];const tot=h.reduce((a,b)=>a+b,0);return(
+                    <tr key={f.id} style={{borderTop:"1px solid #1e293b",background:f.hi?"rgba(59,130,246,0.08)":"transparent"}}>
+                      <td style={{padding:"5px 8px",color:f.hi?"#60a5fa":"#94a3b8",fontWeight:f.hi?700:400}}>{f.flag} {f.id}</td>
+                      {h.map((v,i)=>(<td key={i} style={{textAlign:"center",padding:"5px 6px",color:i===0?"#ef4444":"#94a3b8",fontWeight:i===0?700:400}}>{v.toFixed(3)}</td>))}
+                      <td style={{textAlign:"center",color:f.hi?"#60a5fa":"#f59e0b",fontWeight:700,padding:"5px 6px"}}>{tot.toFixed(2)}</td>
+                    </tr>
+                  );})}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{marginTop:8,display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,fontSize:10}}>
+                <div style={{padding:"6px 10px",background:"#0f172a",borderRadius:6,color:"#4ade80"}}>🇳🇱 NED perde 19.2pts em 26/27</div>
+                <div style={{padding:"6px 10px",background:"#0f172a",borderRadius:6,color:"#4ade80"}}>🇧🇪 BEL perde 14.4pts em 27/28</div>
+                <div style={{padding:"6px 10px",background:"#0f172a",borderRadius:6,color:"#64748b"}}>🇵🇹 POR perde só 12.9pts em 26/27</div>
+              </div>
+            </div>
+
+            <div style={card}>
+              <div style={{...hdr,marginBottom:4}}>Pressupostos Portugal — configura cada equipa</div>
+              <div style={{fontSize:11,color:"#475569",marginBottom:12}}>A <strong style={{color:"#94a3b8"}}>fase máxima</strong> é o tecto do que cada equipa pode atingir. Clica em ℹ para ver a explicação de cada equipa e fase.</div>
+              <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:12}}>
+                {slots.map(s=>{
+                  const isExp=expandedSlot===s.id;
+                  return(
+                    <div key={s.id} style={{background:"#0f172a",borderRadius:8,border:`1px solid ${s.active?COMP_C[s.comp]+"44":"#33415566"}`,opacity:s.active?1:0.55}}>
+                      <div style={{padding:"10px 12px",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+                        <button onClick={()=>toggle(s.id)} style={{width:34,height:18,borderRadius:9,border:"none",cursor:"pointer",background:s.active?"#3b82f6":"#334155",position:"relative",flexShrink:0}}>
+                          <div style={{width:12,height:12,borderRadius:6,background:"#fff",position:"absolute",top:3,left:s.active?18:3,transition:"left 0.15s"}}/>
+                        </button>
+                        <div style={{minWidth:120}}>
+                          <div style={{fontSize:12,fontWeight:700,color:s.active?COMP_C[s.comp]:"#64748b"}}>{s.label}</div>
+                          <div style={{display:"flex",gap:5,marginTop:2}}>
+                            <span style={{fontSize:9,padding:"1px 5px",borderRadius:3,background:s.direct?"#1c3a5e":"#2d1b69",color:s.direct?"#60a5fa":"#a78bfa"}}>{s.direct?"DIRETA":"QUALIF"}</span>
+                            <span style={{fontSize:9,padding:"1px 5px",borderRadius:3,background:"#1e293b",color:"#64748b"}}>{s.comp}</span>
+                            {!s.direct&&<span style={{fontSize:9,padding:"1px 5px",borderRadius:3,background:"#2d1a00",color:"#f59e0b"}}>25% elim.</span>}
+                          </div>
+                        </div>
+                        {s.active&&(
+                          <div style={{flex:1,minWidth:180}}>
+                            <div style={{fontSize:11,color:"#64748b",marginBottom:3}}>Fase máxima: <span style={{color:COMP_C[s.comp],fontWeight:600}}>{PHASE_LABELS[s.maxPhase]}</span></div>
+                            <input type="range" min={0} max={4} value={s.maxPhase} onChange={e=>upd(s.id,"maxPhase",+e.target.value)} style={{width:"100%",accentColor:COMP_C[s.comp]}}/>
+                            <div style={{display:"flex",justifyContent:"space-between",marginTop:1}}>
+                              {PHASE_LABELS.map((l,pi)=>(<span key={pi} style={{fontSize:9,flex:1,textAlign:"center",color:s.maxPhase===pi?COMP_C[s.comp]:"#334155",fontWeight:s.maxPhase===pi?700:400}}>{l.replace("+ ","").replace("Liga apenas","Liga")}</span>))}
+                            </div>
+                          </div>
+                        )}
+                        <button onClick={()=>setExpandedSlot(isExp?null:s.id)} style={{padding:"4px 8px",borderRadius:5,border:"1px solid #334155",background:"transparent",color:isExp?"#60a5fa":"#475569",fontSize:11,cursor:"pointer"}}>{isExp?"▲":"ℹ"}</button>
+                      </div>
+                      {isExp&&(
+                        <div style={{padding:"0 12px 12px"}}>
+                          <InfoBox text={CLUB_INFO[s.label]||""}/>
+                          <InfoBox text={`Fase máxima "${PHASE_LABELS[s.maxPhase]}": ${PHASE_INFO[s.maxPhase]}`}/>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{padding:12,background:"#0a1628",borderRadius:8,marginBottom:10,display:"flex",gap:14,alignItems:"center",flexWrap:"wrap",border:"1px solid #334155"}}>
+                <button onClick={calcPreview} style={{padding:"7px 16px",borderRadius:6,border:"1px solid #3b82f6",background:"transparent",color:"#60a5fa",fontSize:12,cursor:"pointer",fontWeight:600}}>Estimar coef. anual →</button>
+                {preview?(
+                  <div style={{display:"flex",gap:16,alignItems:"baseline",flexWrap:"wrap"}}>
+                    <div><span style={{fontSize:11,color:"#64748b"}}>Coef. anual esperado </span><span style={{fontSize:20,fontWeight:700,color:+preview>=15?"#4ade80":+preview>=12?"#f59e0b":"#ef4444"}}>~{preview}</span><span style={{fontSize:11,color:"#64748b"}}> pts</span></div>
+                    <div style={{fontSize:11,color:"#475569"}}>ref: 25/26 real = <span style={{color:"#f59e0b"}}>17.0 pts</span></div>
+                  </div>
+                ):<span style={{fontSize:11,color:"#475569"}}>Clica para ver o coef. esperado antes de correr a simulação</span>}
+              </div>
+              <button onClick={run} disabled={running} style={{width:"100%",padding:"11px 0",background:running?"#334155":"#3b82f6",color:"#fff",border:"none",borderRadius:8,fontSize:14,fontWeight:700,cursor:running?"not-allowed":"pointer"}}>
+                {running?"⏳ A simular 20 000 cenários...":"▶ Correr Simulação Monte Carlo"}
+              </button>
+            </div>
+
+            {res&&(
+              <div>
+                <div style={{display:"flex",gap:6,marginBottom:10,flexWrap:"wrap"}}>
+                  {[["tabela","🏆 Tabela"],["portugal","🇵🇹 Portugal"],["coef","📈 Coeficientes"]].map(([k,l])=>(<button key={k} onClick={()=>setTab(k)} style={btn(tab===k)}>{l}</button>))}
+                </div>
+                <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
+                  <span style={{fontSize:11,color:"#64748b"}}>Época:</span>
+                  {EPOCHS.map((lbl,i)=>(<button key={i} onClick={()=>setEp(i)} style={btn(ep===i,"#7c3aed")}>{lbl}</button>))}
+                </div>
+
+                {tab==="tabela"&&(
+                  <div style={card}>
+                    <div style={hdr}>Distribuição de ranking — {EPOCHS[ep]}</div>
+                    <div style={{overflowX:"auto"}}>
+                      <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                        <thead><tr style={{borderBottom:"1px solid #475569"}}>
+                          <th style={{textAlign:"left",padding:"5px 8px",color:"#64748b",minWidth:100}}>Fed.</th>
+                          <th style={{textAlign:"center",padding:"5px 6px",color:"#94a3b8",minWidth:50}}>Coef. μ</th>
+                          {Array.from({length:9},(_,i)=>(<th key={i} style={{textAlign:"center",padding:"5px 3px",color:RANK_C[i],fontWeight:700,minWidth:40}}>#{i+1}</th>))}
+                          <th style={{textAlign:"center",padding:"5px 6px",color:"#16a34a",fontWeight:700,minWidth:44}}>Top6</th>
+                        </tr></thead>
+                        <tbody>
+                          {[...FEDS].sort((a,b)=>res.fM[ep][b.id]-res.fM[ep][a.id]).map((f,ri)=>{
+                            const pr=res.rP[ep][f.id];const t6=pr.slice(0,6).reduce((a,b)=>a+b,0).toFixed(1);
+                            return(<tr key={f.id} style={{borderTop:"1px solid #1e293b",background:f.hi?"rgba(59,130,246,0.08)":ri%2===0?"#0f172a":"transparent"}}>
+                              <td style={{padding:"7px 8px"}}>{f.flag} <span style={{fontWeight:f.hi?700:400,color:f.hi?"#60a5fa":"#e2e8f0"}}>{f.name}</span></td>
+                              <td style={{textAlign:"center",padding:"7px 6px",color:"#a78bfa",fontWeight:600}}>{res.fM[ep][f.id]}</td>
+                              {pr.slice(0,9).map((p,ri2)=>(<td key={ri2} style={{textAlign:"center",padding:"7px 2px"}}>{p>0?<span style={{background:p>30?(ri2<=1?"#14532d":ri2<=3?"#1c3a5e":ri2<=5?"#2d1b69":"#451a03"):"transparent",color:RANK_C[ri2],fontWeight:p>20?700:400,padding:"1px 4px",borderRadius:3}}>{p}%</span>:<span style={{color:"#2a3a4a"}}>—</span>}</td>))}
+                              <td style={{textAlign:"center",padding:"7px 6px"}}><span style={{background:+t6>70?"#14532d":+t6>40?"#1c3a5e":"transparent",color:+t6>70?"#4ade80":+t6>40?"#60a5fa":"#94a3b8",fontWeight:700,padding:"2px 7px",borderRadius:4}}>{t6}%</span></td>
+                            </tr>);
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div style={{marginTop:12}}>
+                      {[...FEDS].sort((a,b)=>res.fM[ep][b.id]-res.fM[ep][a.id]).map(f=>(<div key={f.id} style={{marginBottom:6,display:"flex",alignItems:"center",gap:8}}>
+                        <div style={{width:74,fontSize:11,color:f.hi?"#60a5fa":"#94a3b8",fontWeight:f.hi?700:400}}>{f.flag} {f.id}</div>
+                        <div style={{flex:1}}><ProbBar probs={res.rP[ep][f.id]}/></div>
+                        <div style={{width:34,fontSize:10,color:"#64748b",textAlign:"right"}}>{res.fM[ep][f.id]}</div>
+                      </div>))}
+                      <div style={{marginTop:8,display:"flex",flexWrap:"wrap",gap:"3px 10px"}}>{Array.from({length:9},(_,i)=>(<span key={i} style={{fontSize:10,color:RANK_C[i]}}>■ #{i+1}</span>))}</div>
+                    </div>
+                  </div>
+                )}
+
+                {tab==="portugal"&&(
+                  <div style={card}>
+                    <div style={hdr}>Portugal — probabilidades por época</div>
+                    <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                      <thead><tr style={{borderBottom:"1px solid #475569"}}>
+                        <th style={{textAlign:"left",padding:"5px 8px",color:"#64748b"}}>Época</th>
+                        {Array.from({length:6},(_,i)=>(<th key={i} style={{textAlign:"center",padding:"5px 5px",color:RANK_C[i],fontWeight:700}}>#{i+1}</th>))}
+                        <th style={{textAlign:"center",padding:"5px 6px",color:"#16a34a",fontWeight:700}}>Top6</th>
+                        <th style={{textAlign:"center",padding:"5px 6px",color:"#a78bfa",fontWeight:700}}>Coef. μ</th>
+                      </tr></thead>
+                      <tbody>{EPOCHS.map((lbl,i)=>{const pr=res.rP[i]["POR"];const t6=pr.slice(0,6).reduce((a,b)=>a+b,0).toFixed(1);return(
+                        <tr key={i} style={{borderTop:"1px solid #334155",background:i===ep?"rgba(59,130,246,0.08)":"transparent"}}>
+                          <td style={{padding:"9px 8px",fontWeight:700,color:"#f1f5f9"}}>{lbl}</td>
+                          {pr.slice(0,6).map((p,ri)=>(<td key={ri} style={{textAlign:"center",padding:"9px 4px"}}><span style={{background:p>30?(ri<=1?"#14532d":ri<=3?"#1c3a5e":"#2d1b69"):"transparent",color:RANK_C[ri],fontWeight:p>20?700:400,padding:"2px 5px",borderRadius:4}}>{p}%</span></td>))}
+                          <td style={{textAlign:"center",padding:"9px 4px"}}><span style={{background:+t6>70?"#14532d":+t6>40?"#1c3a5e":"transparent",color:+t6>70?"#4ade80":+t6>40?"#60a5fa":"#94a3b8",fontWeight:700,padding:"2px 8px",borderRadius:4}}>{t6}%</span></td>
+                          <td style={{textAlign:"center",padding:"9px 4px",color:"#a78bfa",fontWeight:600}}>{res.fM[i]["POR"]}</td>
+                        </tr>
+                      );})}
+                      </tbody>
+                    </table>
+                    <div style={{marginTop:14}}>{EPOCHS.map((lbl,i)=>(<div key={i} style={{marginBottom:8}}><div style={{fontSize:11,color:"#94a3b8",marginBottom:3,fontWeight:600}}>{lbl}</div><ProbBar probs={res.rP[i]["POR"]}/></div>))}</div>
+                    <div style={{marginTop:14,borderTop:"1px solid #334155",paddingTop:12}}>
+                      <div style={hdr}>Intervalos coeficiente Portugal (P10–P90)</div>
+                      {EPOCHS.map((lbl,i)=>{const s=res.pS[i];const base=50,scale=0.60,maxV=120;const toX=v=>Math.max(0,(v-base)*scale);return(
+                        <div key={i} style={{marginBottom:9}}>
+                          <div style={{fontSize:11,color:"#94a3b8",marginBottom:3,fontWeight:600}}>{lbl}</div>
+                          <div style={{position:"relative",height:14,background:"#0f172a",borderRadius:3,overflow:"hidden"}}>
+                            <div style={{position:"absolute",top:1,height:12,borderRadius:2,background:"#1d4ed8",left:`${toX(s.p10)/toX(maxV)*100}%`,width:`${(toX(s.p90)-toX(s.p10))/toX(maxV)*100}%`}}/>
+                            <div style={{position:"absolute",top:0,height:14,width:3,background:"#60a5fa",left:`${toX(s.p50)/toX(maxV)*100}%`}}/>
+                            <div style={{position:"absolute",top:0,height:14,width:2,background:"#f59e0b",left:`${toX(69.67)/toX(maxV)*100}%`}}/>
+                          </div>
+                          <div style={{fontSize:10,color:"#475569",marginTop:2}}>P10:{s.p10.toFixed(1)} · mediana:<span style={{color:"#60a5fa",fontWeight:700}}>{s.p50.toFixed(1)}</span> · P90:{s.p90.toFixed(1)}</div>
+                        </div>
+                      );})}
+                      <div style={{fontSize:10,color:"#475569",marginTop:4}}><span style={{color:"#1d4ed8"}}>■</span> P10–P90 · <span style={{color:"#60a5fa"}}>|</span> mediana · <span style={{color:"#f59e0b"}}>|</span> atual 69.7</div>
+                    </div>
+                  </div>
+                )}
+
+                {tab==="coef"&&(
+                  <div style={card}>
+                    <div style={hdr}>Coeficiente médio projetado</div>
+                    <div style={{overflowX:"auto"}}>
+                      <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                        <thead><tr style={{borderBottom:"1px solid #475569"}}>
+                          <th style={{textAlign:"left",padding:"5px 8px",color:"#64748b"}}>Fed.</th>
+                          <th style={{textAlign:"center",padding:"5px 7px",color:"#f59e0b"}}>Atual</th>
+                          {EPOCHS.map(e=>(<th key={e} style={{textAlign:"center",padding:"5px 7px",color:"#64748b"}}>{e}</th>))}
+                        </tr></thead>
+                        <tbody>{[...FEDS].sort((a,b)=>HIST[b.id].reduce((s,v)=>s+v,0)-HIST[a.id].reduce((s,v)=>s+v,0)).map((f,ri)=>{
+                          const atual=HIST[f.id].reduce((a,b)=>a+b,0);
+                          return(<tr key={f.id} style={{borderTop:"1px solid #334155",background:f.hi?"rgba(59,130,246,0.08)":ri%2===0?"#0f172a":"transparent"}}>
+                            <td style={{padding:"7px 8px"}}>{f.flag} <span style={{color:f.hi?"#60a5fa":"#e2e8f0",fontWeight:f.hi?700:400}}>{f.name}</span></td>
+                            <td style={{textAlign:"center",padding:"7px",color:"#f59e0b",fontWeight:600}}>{atual.toFixed(1)}</td>
+                            {EPOCHS.map((_,i)=>{const v=res.fM[i][f.id];const diff=v-atual;return(<td key={i} style={{textAlign:"center",padding:"7px"}}><span style={{color:f.hi?"#60a5fa":"#94a3b8",fontWeight:f.hi?700:400}}>{v}</span>{f.hi&&<span style={{fontSize:9,marginLeft:3,color:diff>=0?"#4ade80":"#f87171"}}>{diff>=0?"+":""}{diff.toFixed(1)}</span>}</td>);})}
+                          </tr>);
+                        })}</tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App/>);
+  </script>
+</body>
+</html>
